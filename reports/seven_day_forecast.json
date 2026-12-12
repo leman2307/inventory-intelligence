@@ -1,0 +1,39 @@
+{
+    "product_name": "Milk",
+    "model_name": "Linear Regression",
+    "data_source": "synthetic",
+    "unit": "ml",
+    "forecast_days": 7,
+    "total_predicted_demand": 75511.7,
+    "average_predicted_daily_demand": 10787.39,
+    "daily_forecast": [
+        {
+            "date": "2027-01-01",
+            "predicted_consumption": 10777.38
+        },
+        {
+            "date": "2027-01-02",
+            "predicted_consumption": 12239.72
+        },
+        {
+            "date": "2027-01-03",
+            "predicted_consumption": 12266.86
+        },
+        {
+            "date": "2027-01-04",
+            "predicted_consumption": 10078.93
+        },
+        {
+            "date": "2027-01-05",
+            "predicted_consumption": 9891.41
+        },
+        {
+            "date": "2027-01-06",
+            "predicted_consumption": 10045.31
+        },
+        {
+            "date": "2027-01-07",
+            "predicted_consumption": 10212.09
+        }
+    ]
+}

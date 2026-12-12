@@ -24,3 +24,14 @@ class InsightRequest(BaseModel):
     target_days: int = Field(default=7, ge=1, le=365)
 
     anomaly_threshold: NonNegativeNumber = 20
+class DemoIntelligenceRequest(BaseModel):
+
+    current_stock: NonNegativeNumber = 28000
+
+    minimum_threshold: NonNegativeNumber = 5000
+
+    forecast_days: int = Field(
+        default=7,
+        ge=1,
+        le=30
+    )
