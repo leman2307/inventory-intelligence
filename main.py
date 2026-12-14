@@ -1,6 +1,9 @@
 
+import os
 import logging
 import requests
+
+from dotenv import load_dotenv
 
 from fastapi import (
     FastAPI,
@@ -28,7 +31,16 @@ from intelligence import (
 )
 
 
+load_dotenv()
+
 logger = logging.getLogger(__name__)
+
+
+ENABLE_DEMO_ENDPOINTS = (
+    os.getenv("ENABLE_DEMO_ENDPOINTS", "false")
+    .strip()
+    .lower() == "true"
+)
 
 
 app = FastAPI(
@@ -37,13 +49,23 @@ app = FastAPI(
         "Adaptive demand forecasting and "
         "inventory intelligence for restaurant ERP"
     ),
-    version="3.0.0"
+    version="3.1.0"
 )
 
 
 bearer_scheme = HTTPBearer(
     auto_error=False
 )
+
+
+def require_demo_enabled():
+
+    if not ENABLE_DEMO_ENDPOINTS:
+
+        raise HTTPException(
+            status_code=404,
+            detail="NOT_FOUND"
+        )
 
 
 def get_user_token(
@@ -73,7 +95,7 @@ def root():
 
     return {
         "message": "Inventory Intelligence API",
-        "version": "3.0.0"
+        "version": "3.1.0"
     }
 
 
@@ -86,20 +108,22 @@ def health_check():
     }
 
 
-@app.post("/insights")
-def create_insights(
-    request: InsightRequest
-):
+@app.post(
+    "/insights",
+    dependencies=[Depends(require_demo_enabled)]
+)
+def insights(request: InsightRequest):
 
     return generate_insights(
         **request.model_dump()
     )
 
 
-@app.post("/intelligence/demo")
-def demo_intelligence(
-    request: DemoIntelligenceRequest
-):
+@app.post(
+    "/intelligence/demo",
+    dependencies=[Depends(require_demo_enabled)]
+)
+def demo_intelligence(request: DemoIntelligenceRequest):
 
     try:
 

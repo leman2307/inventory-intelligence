@@ -2,8 +2,9 @@
 import hashlib
 import logging
 
-from threading import Lock
+from threading import Lock, BoundedSemaphore
 from collections import OrderedDict
+from contextlib import contextmanager
 
 import pandas as pd
 
@@ -16,7 +17,17 @@ MODEL_CACHE = OrderedDict()
 
 CACHE_LOCK = Lock()
 
+ITEM_LOCKS = {}
+
 MAX_CACHE_SIZE = 128
+
+MAX_CONCURRENT_TRAINING = 2
+
+TRAINING_SEMAPHORE = BoundedSemaphore(
+    MAX_CONCURRENT_TRAINING
+)
+
+CACHE_GENERATION = 0
 
 
 def get_history_signature(history):
@@ -35,6 +46,36 @@ def get_history_signature(history):
     ).hexdigest()
 
 
+@contextmanager
+def item_lock(key):
+
+    with CACHE_LOCK:
+
+        if key not in ITEM_LOCKS:
+
+            ITEM_LOCKS[key] = {
+                "lock": Lock(),
+                "users": 0
+            }
+
+        entry = ITEM_LOCKS[key]
+        entry["users"] += 1
+
+    try:
+
+        with entry["lock"]:
+            yield
+
+    finally:
+
+        with CACHE_LOCK:
+
+            entry["users"] -= 1
+
+            if entry["users"] == 0:
+                ITEM_LOCKS.pop(key, None)
+
+
 def get_cached_model(
     business_id,
     inventory_id,
@@ -46,25 +87,29 @@ def get_cached_model(
 
     signature = get_history_signature(history)
 
-    with CACHE_LOCK:
+    with item_lock(key):
 
-        cached = MODEL_CACHE.get(key)
+        with CACHE_LOCK:
 
-        if (
-            cached is not None
-            and cached["training_date"] == analysis_date
-            and cached["signature"] == signature
-        ):
+            cached = MODEL_CACHE.get(key)
 
-            MODEL_CACHE.move_to_end(key)
+            if (
+                cached is not None
+                and cached["training_date"] == analysis_date
+                and cached["signature"] == signature
+            ):
 
-            logger.info(
-                "Cache hit: business=%s inventory=%s",
-                business_id,
-                inventory_id
-            )
+                MODEL_CACHE.move_to_end(key)
 
-            return cached["bundle"]
+                logger.info(
+                    "Cache hit: business=%s inventory=%s",
+                    business_id,
+                    inventory_id
+                )
+
+                return cached["bundle"]
+
+            generation = CACHE_GENERATION
 
         logger.info(
             "Cache miss: business=%s inventory=%s",
@@ -72,25 +117,35 @@ def get_cached_model(
             inventory_id
         )
 
-        bundle = train_best_model(history)
+        with TRAINING_SEMAPHORE:
 
-        MODEL_CACHE[key] = {
-            "training_date": analysis_date,
-            "signature": signature,
-            "bundle": bundle
-        }
+            bundle = train_best_model(history)
 
-        MODEL_CACHE.move_to_end(key)
+        with CACHE_LOCK:
 
-        while len(MODEL_CACHE) > MAX_CACHE_SIZE:
+            if generation == CACHE_GENERATION:
 
-            MODEL_CACHE.popitem(last=False)
+                MODEL_CACHE[key] = {
+                    "training_date": analysis_date,
+                    "signature": signature,
+                    "bundle": bundle
+                }
+
+                MODEL_CACHE.move_to_end(key)
+
+                while len(MODEL_CACHE) > MAX_CACHE_SIZE:
+
+                    MODEL_CACHE.popitem(last=False)
 
         return bundle
 
 
 def clear_model_cache():
 
+    global CACHE_GENERATION
+
     with CACHE_LOCK:
 
         MODEL_CACHE.clear()
+
+        CACHE_GENERATION += 1

@@ -142,15 +142,19 @@ def train_best_model(history):
     )
 
     # ML must outperform the average baseline.
-    if scores[best_name] >= scores["average"]:
+    best_baseline = min(
+        ("average", "weekday"),
+        key=lambda name: scores[name]
+)
 
+    if scores[best_name] >= scores[best_baseline]:
         return {
-            "method": "weekday",
+            "method": best_baseline,
             "model": None,
             "model_name": None,
             "origin": None,
             "scores": scores
-        }
+    }
 
     history = history.sort_values(
         "date"

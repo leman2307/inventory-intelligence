@@ -1,12 +1,31 @@
 
 import pytest
+import requests
+import main
 
+from unittest.mock import Mock
 from fastapi.testclient import TestClient
-
 from main import app
 
 
 client = TestClient(app)
+
+
+LIVE_URL = "/businesses/2/items/2/intelligence"
+
+AUTH_HEADERS = {
+    "Authorization": "Bearer test-token"
+}
+
+
+@pytest.fixture(autouse=True)
+def enable_demo_endpoints(monkeypatch):
+
+    monkeypatch.setattr(
+        main,
+        "ENABLE_DEMO_ENDPOINTS",
+        True
+    )
 
 
 @pytest.fixture
@@ -37,6 +56,8 @@ def test_demo_response_structure(demo_payload):
         "/intelligence/demo",
         json=demo_payload
     )
+
+    assert response.status_code == 200
 
     data = response.json()
 
@@ -95,34 +116,17 @@ def test_excessive_forecast_days(demo_payload):
     assert response.status_code == 422
 
 
-def test_unauthorized_live_request(monkeypatch):
-
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY",
-        "test-key"
-    )
-
-    response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": 2,
-            "inventory_id": 2
-        }
-    )
-
-    assert response.status_code == 401
-
-
 def test_invalid_api_key():
 
     response = client.get(
-        "/businesses/2/items/2/intelligence",
+        LIVE_URL,
         headers={
             "X-API-Key": "wrong-key"
         }
     )
 
     assert response.status_code == 401
+
 
 def test_legacy_endpoint_removed():
 
@@ -135,18 +139,6 @@ def test_legacy_endpoint_removed():
     )
 
     assert response.status_code == 404
-
-
-import requests
-
-from unittest.mock import Mock
-
-
-LIVE_URL = "/businesses/2/items/2/intelligence"
-
-AUTH_HEADERS = {
-    "Authorization": "Bearer test-token"
-}
 
 
 def test_unauthorized_live_request():
@@ -172,7 +164,9 @@ def test_old_api_key_rejected():
 
     response = client.get(
         LIVE_URL,
-        headers={"X-API-Key": "test-key"}
+        headers={
+            "X-API-Key": "test-key"
+        }
     )
 
     assert response.status_code == 401
@@ -240,7 +234,7 @@ def test_root_endpoint():
     response = client.get("/")
 
     assert response.status_code == 200
-    assert response.json()["version"] == "3.0.0"
+    assert response.json()["version"] == "3.1.0"
 
 
 def test_demo_internal_error(

@@ -1,6 +1,6 @@
 import pandas as pd
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from erp_client import ERPClient
@@ -149,7 +149,10 @@ def generate_item_intelligence(
             )
         ).astimezone(timezone)
 
-        start_date = tracked_since.date()
+        start_date = max(
+            tracked_since.date(),
+            today - timedelta(days=365)
+        )
 
         consumption = client.get_consumption(
             business_id,

@@ -18,7 +18,7 @@ def weekday_forecast(history, future_dates):
     history = history.copy()
 
     history["weekday"] = (
-        history["date"].dt.dayofweek
+        history["date"].dt.day_of_week
     )
 
     weekday_means = (
@@ -131,20 +131,35 @@ def generate_adaptive_forecast(
         analysis_date=analysis_date
     )
 
-    if bundle["method"] != "model":
-        return result
-
     future_dates = [
         analysis_date + timedelta(days=i)
         for i in range(forecast_days)
     ]
 
-    predictions = predict_live_model(
-        bundle,
-        future_dates
-    )
+    method = bundle["method"]
 
-    result["method"] = "model"
+    if method == "model":
+        predictions = predict_live_model(
+            bundle,
+            future_dates
+        )
+
+    elif method == "average":
+        predictions = average_forecast(
+            history,
+            future_dates
+        )
+
+    elif method == "weekday":
+        predictions = weekday_forecast(
+            history,
+            future_dates
+        )
+
+    else:
+        return result
+
+    result["method"] = method
 
     result["daily_forecast"] = [
         {

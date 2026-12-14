@@ -288,3 +288,101 @@ def test_forbidden_business(monkeypatch):
 
     client.get_inventory.assert_not_called()
     client.get_consumption.assert_not_called()
+
+@pytest.mark.parametrize(
+    "inventory_age, expected_history_days",
+    [
+        (30, 30),
+        (365, 365),
+        (366, 365),
+        (400, 365),
+        (700, 365)
+    ]
+)
+def test_history_date_limit(
+    monkeypatch,
+    inventory_age,
+    expected_history_days
+):
+
+    client = make_erp_client(
+        days=inventory_age
+    )
+
+    report = client.get_consumption.return_value
+
+    today = datetime.fromisoformat(
+        report["to"]
+    ).date()
+
+    expected_start = today - timedelta(
+        days=expected_history_days
+    )
+
+    def limited_consumption(
+        business_id,
+        inventory_id,
+        start_date,
+        end_date
+    ):
+
+        start = str(start_date)
+        end = str(end_date)
+
+        return {
+            **report,
+            "from": start,
+            "to": end,
+            "daily": [
+                day for day in report["daily"]
+                if start <= day["date"] <= end
+            ]
+        }
+
+    client.get_consumption.side_effect = (
+        limited_consumption
+    )
+
+    monkeypatch.setattr(
+        "intelligence.ERPClient",
+        lambda token: client
+    )
+
+    monkeypatch.setattr(
+        "model_cache.train_best_model",
+        lambda history: {"method": "average"}
+    )
+
+    result = generate_item_intelligence(
+        "test-token", 2, 2
+    )
+
+    client.get_consumption.assert_called_once()
+
+    args, kwargs = client.get_consumption.call_args
+
+    requested_start = kwargs.get(
+        "start_date",
+        args[2] if len(args) > 2 else None
+    )
+
+    requested_end = kwargs.get(
+        "end_date",
+        args[3] if len(args) > 3 else None
+    )
+
+    assert str(requested_start) == (
+        expected_start.isoformat()
+    )
+
+    assert str(requested_end) == today.isoformat()
+
+    assert result["history_days"] == (
+        expected_history_days
+    )
+
+    requested_days = (
+        today - expected_start
+    ).days + 1
+
+    assert requested_days <= 366

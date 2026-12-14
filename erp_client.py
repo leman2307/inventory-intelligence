@@ -17,6 +17,9 @@ class ERPClient:
             "ERP_BASE_URL",
             "http://localhost:8080"
         ).rstrip("/")
+        self.timeout = float(
+             os.getenv("ERP_TIMEOUT", "90")
+        )
 
         self.session = requests.Session()
 
@@ -39,7 +42,7 @@ class ERPClient:
         response = self.session.get(
             f"{self.base_url}{endpoint}",
             params=params,
-            timeout=10,
+            timeout=self.timeout,
             allow_redirects=False
         )
 

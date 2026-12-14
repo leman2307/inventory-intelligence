@@ -8,11 +8,8 @@ from erp_client import ERPClient
 
 @pytest.fixture
 def erp_client(monkeypatch):
-
-    monkeypatch.setenv(
-        "ERP_BASE_URL",
-        "http://localhost:8080"
-    )
+    monkeypatch.setenv("ERP_TIMEOUT", "90")
+    monkeypatch.setenv("ERP_BASE_URL", "http://localhost:8080")
 
     client = ERPClient("fake-token")
 
@@ -83,7 +80,7 @@ def test_get_business(erp_client):
     erp_client.session.get.assert_called_once_with(
         "http://localhost:8080/api/v1/businesses/2",
         params=None,
-        timeout=10,
+        timeout=90,
         allow_redirects=False
     )
 
@@ -105,7 +102,7 @@ def test_list_inventory(erp_client):
     erp_client.session.get.assert_called_once_with(
         "http://localhost:8080/api/v1/businesses/2/inventory",
         params={"page": 0, "size": 20},
-        timeout=10,
+        timeout=90,
         allow_redirects=False
     )
 
@@ -126,7 +123,7 @@ def test_get_inventory(erp_client):
     erp_client.session.get.assert_called_once_with(
         "http://localhost:8080/api/v1/businesses/2/inventory/2",
         params=None,
-        timeout=10,
+        timeout=90,
         allow_redirects=False
     )
 
@@ -154,7 +151,7 @@ def test_get_consumption(erp_client):
             "from": "2026-12-01",
             "to": "2026-12-12"
         },
-        timeout=10,
+        timeout=90,
         allow_redirects=False
     )
 

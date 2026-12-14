@@ -142,7 +142,7 @@ def create_live_features(dates, origin):
 
     origin = pd.Timestamp(origin)
 
-    weekday = dates.dayofweek
+    weekday = dates.day_of_week
 
     features = pd.DataFrame({
         "day_index": (dates - origin).days,
