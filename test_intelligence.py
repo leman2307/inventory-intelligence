@@ -82,81 +82,209 @@ def test_consistent_data_source():
         result["ml_inventory_insights"]["data_source"]
     )
 
-from unittest.mock import Mock
-from intelligence import generate_live_intelligence
+
+import pytest
+import requests
+
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+from unittest.mock import MagicMock, Mock
+
+from intelligence import generate_item_intelligence
+
+
+def make_erp_client(days=10, stock=28000, demand=1000):
+
+    today = datetime.now(
+        ZoneInfo("Asia/Baku")
+    ).date()
+
+    start = today - timedelta(days=days)
+
+    client = MagicMock()
+    client.__enter__.return_value = client
+
+    client.get_business.return_value = {
+        "id": 2,
+        "timeZone": "Asia/Baku"
+    }
+
+    client.get_inventory.return_value = {
+        "id": 2,
+        "productName": "Milk",
+        "currentQuantity": stock,
+        "minimumStockThreshold": 5000,
+        "unit": "ml",
+        "trackedSince": (
+            start.isoformat() + "T00:00:00+04:00"
+        )
+    }
+
+    client.get_consumption.return_value = {
+        "inventoryId": 2,
+        "unit": "ml",
+        "timeZone": "Asia/Baku",
+        "from": start.isoformat(),
+        "to": today.isoformat(),
+        "outOfStockDays": [],
+        "daily": [
+            {
+                "date": (
+                    start + timedelta(days=i)
+                ).isoformat(),
+                "consumed": demand
+            }
+            for i in range(days)
+        ]
+    }
+
+    return client
 
 
 def test_live_intelligence(monkeypatch):
 
-    mock_client = Mock()
+    client = make_erp_client()
 
-    mock_client.get_inventory.return_value = {
-        "id": 2,
-        "productName": "Milk",
-        "currentQuantity": 28000,
-        "minimumStockThreshold": 5000,
-        "unit": "ml"
-    }
+    factory = Mock(return_value=client)
 
-    mock_client.get_consumption.return_value = {
-        "inventoryId": 2,
-        "unit": "ml",
-        "daily": []
-    }
+    monkeypatch.setattr(
+        "intelligence.ERPClient", factory
+    )
+
+    result = generate_item_intelligence(
+        "test-token", 2, 2
+    )
+
+    assert result["method"] == "average"
+    assert result["history_days"] == 10
+    assert result["unit"] == "ml"
+    assert len(result["daily_forecast"]) == 8
+
+    factory.assert_called_once_with("test-token")
+
+    client.get_business.assert_called_once_with(2)
+    client.get_inventory.assert_called_once_with(2, 2)
+
+
+def test_new_inventory(monkeypatch):
+
+    client = make_erp_client(days=0)
 
     monkeypatch.setattr(
         "intelligence.ERPClient",
-        lambda: mock_client
+        lambda token: client
     )
 
-    result = generate_live_intelligence(2, 2)
-
-    assert result["mode"] == "live"
-    assert result["data_source"] == "erp"
-    assert result["business_id"] == 2
-    assert result["inventory_id"] == 2
-
-    assert result["ml_forecast"] is None
-    assert result["ml_inventory_insights"] is None
-
-    assert result["rule_based_insights"][
-        "current_stock"
-    ] == 28000
-
-    mock_client.login.assert_called_once()
-
-    mock_client.get_inventory.assert_called_once_with(
-        2, 2
+    result = generate_item_intelligence(
+        "test-token", 2, 2
     )
+
+    assert result["method"] == "none"
+    assert result["history_days"] == 0
+    assert result["daily_forecast"] == []
+    assert result["suggested_purchase"] is None
+    assert result["unusual_use"] is None
+    assert result["days_left"] is None
 
 
 def test_live_critical_stock(monkeypatch):
 
-    mock_client = Mock()
-
-    mock_client.get_inventory.return_value = {
-        "id": 2,
-        "productName": "Milk",
-        "currentQuantity": 3000,
-        "minimumStockThreshold": 5000,
-        "unit": "ml"
-    }
-
-    mock_client.get_consumption.return_value = {
-        "inventoryId": 2,
-        "unit": "ml",
-        "daily": []
-    }
+    client = make_erp_client(
+        stock=500,
+        demand=1000
+    )
 
     monkeypatch.setattr(
         "intelligence.ERPClient",
-        lambda: mock_client
+        lambda token: client
     )
 
-    result = generate_live_intelligence(2, 2)
+    result = generate_item_intelligence(
+        "test-token", 2, 2
+    )
 
-    assert result["rule_based_insights"][
-        "stock_status"
-    ]["status"] == "CRITICAL"
+    assert result["days_left"] == 0.5
+    assert result["suggested_purchase"] > 0
 
-    assert result["ml_forecast"] is None
+
+def test_stockout_exclusion(monkeypatch):
+
+    client = make_erp_client()
+
+    report = client.get_consumption.return_value
+
+    report["outOfStockDays"] = [
+        report["daily"][0]["date"]
+    ]
+
+    monkeypatch.setattr(
+        "intelligence.ERPClient",
+        lambda token: client
+    )
+
+    result = generate_item_intelligence(
+        "test-token", 2, 2
+    )
+
+    assert result["history_days"] == 9
+
+
+def test_two_businesses(monkeypatch):
+
+    first = make_erp_client(demand=1000)
+    second = make_erp_client(demand=3000)
+
+    second.get_business.return_value["id"] = 3
+    second.get_inventory.return_value["id"] = 3
+    second.get_consumption.return_value[
+        "inventoryId"
+    ] = 3
+
+    factory = Mock(
+        side_effect=[first, second]
+    )
+
+    monkeypatch.setattr(
+        "intelligence.ERPClient", factory
+    )
+
+    result_a = generate_item_intelligence(
+        "token-a", 2, 2
+    )
+
+    result_b = generate_item_intelligence(
+        "token-b", 3, 3
+    )
+
+    assert result_a["daily_forecast"][0]["quantity"] == 1000
+    assert result_b["daily_forecast"][0]["quantity"] == 3000
+
+    assert result_a["suggested_purchase"] != (
+        result_b["suggested_purchase"]
+    )
+
+
+def test_forbidden_business(monkeypatch):
+
+    client = make_erp_client()
+
+    response = requests.Response()
+    response.status_code = 403
+
+    client.get_business.side_effect = (
+        requests.HTTPError(response=response)
+    )
+
+    monkeypatch.setattr(
+        "intelligence.ERPClient",
+        lambda token: client
+    )
+
+    with pytest.raises(requests.HTTPError):
+
+        generate_item_intelligence(
+            "unauthorized-token", 3, 3
+        )
+
+    client.get_inventory.assert_not_called()
+    client.get_consumption.assert_not_called()

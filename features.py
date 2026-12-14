@@ -121,3 +121,39 @@ if __name__ == "__main__":
     print(featured_df[FEATURE_COLUMNS].isnull().sum())
 
     print("\nDataset saved to:", output_path)
+
+import numpy as np
+
+
+LIVE_FEATURE_COLUMNS = [
+    "day_index",
+    "day_of_week",
+    "is_weekend",
+    "weekday_sin",
+    "weekday_cos"
+]
+
+
+def create_live_features(dates, origin):
+
+    dates = pd.DatetimeIndex(
+        pd.to_datetime(dates)
+    )
+
+    origin = pd.Timestamp(origin)
+
+    weekday = dates.dayofweek
+
+    features = pd.DataFrame({
+        "day_index": (dates - origin).days,
+        "day_of_week": weekday,
+        "is_weekend": (weekday >= 5).astype(int),
+        "weekday_sin": np.sin(
+            2 * np.pi * weekday / 7
+        ),
+        "weekday_cos": np.cos(
+            2 * np.pi * weekday / 7
+        )
+    })
+
+    return features[LIVE_FEATURE_COLUMNS]

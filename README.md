@@ -1,384 +1,255 @@
+# Inventory Intelligence API
 
-# Inventory Intelligence
+An adaptive machine learning and inventory intelligence service for restaurant ERP systems, built with Python, FastAPI, and scikit-learn.
 
-An independent inventory intelligence microservice for
-restaurant ERP systems, combining rule-based analytics
-and machine learning demand forecasting.
+**Version: 3.0.0**
 
-The service integrates with an existing Java Spring Boot
-ERP through REST APIs without modifying its source code
-or accessing its database directly.
+## Overview
 
-## Features
+Inventory Intelligence integrates with a Java Spring Boot restaurant ERP through REST APIs to transform historical ingredient consumption into actionable inventory insights.
 
-### Rule-Based Intelligence
+The service operates independently without modifying the ERP source code or accessing its database directly.
 
-- Average daily consumption calculation
-- Stock depletion prediction
-- Consumption anomaly detection
-- Low-stock risk classification
-- Automated purchase recommendations
+## Key Features
 
-### Machine Learning
-
-- Synthetic consumption data generation
-- Exploratory data analysis
-- Time-series feature engineering
-- Demand forecasting using Linear Regression
-- Random Forest model comparison
-- Moving Average baseline
-- Recursive seven-day forecasting
-- Multi-step backtesting
-- Daily inventory projections
-
-### Engineering
-
-- REST API integration
-- FastAPI and Pydantic validation
-- API key authentication
-- Automated unit and integration tests
-- Dockerized deployment
-- Environment-based configuration
-- Interactive Swagger documentation
-
-## Technology Stack
-
-| Category | Technologies |
-|---|---|
-| Language | Python 3.13 |
-| Data Processing | Pandas, NumPy |
-| Machine Learning | Scikit-learn |
-| Visualization | Matplotlib, Seaborn |
-| API | FastAPI, Uvicorn |
-| Validation | Pydantic |
-| Integration | Requests, REST API |
-| Testing | Pytest, Pytest-cov |
-| Model Serialization | Joblib |
-| Deployment | Docker |
-| Version Control | Git, GitHub |
+- JWT-based authentication and authorization through the ERP backend
+- Business-specific and inventory-specific demand forecasting
+- Adaptive forecasting based on historical data availability
+- Automatic preprocessing of historical consumption
+- Zero-filling of days without sales
+- Exclusion of stockout days and incomplete training days
+- Linear Regression and Random Forest model selection
+- Chronological backtesting using Mean Absolute Error
+- Daily model caching with history-change detection
+- Statistical unusual consumption detection
+- Stock depletion estimation
+- Purchase recommendations with safety stock and supplier lead time
+- REST API with interactive Swagger documentation
+- Docker support
 
 ## System Architecture
 
-```mermaid
-flowchart TD
-    A[Restaurant Frontend]
-    B[Java Spring Boot ERP]
-    C[Python FastAPI Intelligence]
-    D[PostgreSQL]
-    E[Rule-Based Engine]
-    F[ML Forecasting Engine]
-    G[Trained Model]
-    H[Data Preprocessing]
-
-    A --> B
-    A -. Server-side integration .-> C
-    B --> D
-    C -->|REST API| B
-    C --> H
-    H --> E
-    C --> F
-    F --> G
+```text
+React Native Application
+         |
+         | JWT + REST API
+         v
+Inventory Intelligence API (FastAPI)
+         |
+         | Forwarded JWT + REST API
+         v
+Java Spring Boot ERP
+         |
+         v
+PostgreSQL
 ```
 
-The Python service operates independently of the Java ERP.
+The intelligence service forwards the authenticated user's JWT to the ERP backend. Business and inventory access permissions are enforced by the ERP.
 
-## Machine Learning Methodology
+## Adaptive Forecasting Strategy
 
-### Dataset
+| Valid historical days | Forecasting method |
+|---|---|
+| 0–6 | Insufficient data |
+| 7–20 | Historical average |
+| 21–59 | Weekday average |
+| 60+ | ML model if it outperforms the historical average in backtesting |
 
-A synthetic dataset containing 365 days of milk
-consumption was generated to simulate restaurant demand.
+When a machine learning model does not outperform the historical average, the service falls back to weekday-based forecasting.
 
-The simulation includes:
+## Machine Learning
 
-- Weekly seasonality
-- Increased weekend demand
-- Gradual demand growth
-- Random consumption variation
-- Occasional demand spikes
+Candidate models:
 
-### Feature Engineering
+- Linear Regression
+- Random Forest Regressor
 
-Nine time-series features are used:
+Live forecasting features:
 
-1. Day of week
-2. Weekend indicator
-3. Day index
-4. Lag 1
-5. Lag 7
-6. Lag 14
-7. Rolling mean 7
-8. Rolling mean 14
-9. Rolling standard deviation 7
+- Day index
+- Day of week
+- Weekend indicator
+- Cyclical weekday sine encoding
+- Cyclical weekday cosine encoding
 
-Lag and rolling features use previous observations
-to prevent future target leakage.
+Models are trained dynamically for individual inventory items. Real inventory models are not committed to the repository.
 
-### Evaluation Strategy
+## Data Preprocessing
 
-- Original observations: 365
-- Usable observations after feature engineering: 351
-- Training observations: 280
-- Evaluation observations: 71
-- Chronological 80/20 split
-- Seven-day recursive backtesting
-- 10 non-overlapping evaluation windows
+The preprocessing pipeline:
 
-### Seven-Day Model Performance
+1. Retrieves inventory metadata and consumption history from the ERP.
+2. Uses the business timezone and inventory tracking date.
+3. Excludes incomplete initial tracking days.
+4. Fills missing sales days with zero consumption.
+5. Removes stockout days.
+6. Excludes the current day from model training.
 
-| Model | MAE (ml) | RMSE (ml) | MAPE | R2 |
-|---|---:|---:|---:|---:|
-| Linear Regression | 734.23 | 1028.38 | 6.73% | 0.5010 |
-| Random Forest | 957.43 | 1243.35 | 8.88% | 0.2706 |
-| Moving Average | 1168.36 | 1509.63 | 10.68% | -0.0753 |
+## Model Evaluation
 
-Linear Regression achieved approximately 37.16%
-lower MAE than the Moving Average baseline.
+The following results were obtained using development-only simulated ERP sales data with 82 valid historical days.
 
-It was selected for the final demonstration model.
+| Forecasting method | MAE (ml) |
+|---|---:|
+| Historical Average | 598.26 |
+| Weekday Average | 300.32 |
+| Linear Regression | 292.90 |
+| Random Forest | 226.78 |
 
-### Model Versioning
+Random Forest achieved approximately 62.09% lower MAE than the historical average baseline in the model-selection backtest.
 
-- V1.0: Initial forecasting implementation
-- V2.0: Improved feature engineering and date handling
-- V2.1: Final demonstration model refitted on all
-  351 usable synthetic observations
+These results are based on simulated sales and are not independent validation on real restaurant data.
 
-The evaluation models are preserved separately from
-the refitted demonstration model.
+## Model Caching
 
-Reported evaluation metrics belong to V2.0.
-V2.1 has not been independently evaluated.
+Models are cached in memory using business ID and inventory ID.
 
-## Project Structure
+Cache entries are refreshed when:
+
+- The business-local analysis date changes.
+- Historical consumption data changes.
+- The service restarts or the cache entry is evicted.
+
+In one development benchmark, forecasting execution time decreased from approximately 3.40 seconds to 0.053 seconds after caching.
+
+## Inventory Intelligence
+
+### Stock Depletion
+
+Estimated stock depletion is calculated using cumulative predicted daily consumption.
+
+If the inventory is not expected to run out within the forecast horizon, the service returns null.
+
+### Unusual Consumption
+
+The latest completed valid consumption day is compared with historical consumption.
+
+Consumption is flagged as unusual when it exceeds the historical mean by more than two standard deviations.
+
+### Purchase Recommendation
 
 ```text
-inventory-intelligence/
-├── data/
-│   ├── synthetic_consumption.csv
-│   └── featured_consumption.csv
-├── models/
-│   ├── best_model.joblib
-│   ├── demo_model.joblib
-│   ├── linear_regression.joblib
-│   └── random_forest.joblib
-├── reports/
-│   └── figures/
-├── main.py
-├── schemas.py
-├── rules.py
-├── erp_client.py
-├── preprocessing.py
-├── generate_data.py
-├── eda.py
-├── features.py
-├── forecasting.py
-├── evaluate.py
-├── predict.py
-├── finalize_model.py
-├── ml_inventory.py
-├── intelligence.py
-├── test_rules.py
-├── test_api.py
-├── test_preprocessing.py
-├── test_predict.py
-├── test_ml_inventory.py
-├── test_intelligence.py
-├── test_hybrid_api.py
-├── test_erp_client.py
-├── Dockerfile
-├── .dockerignore
-├── .gitignore
-├── .env.example
-├── requirements.txt
-├── FRONTEND_INTEGRATION.md
-└── README.md
+Forecast horizon = Target days + Lead days
+
+Safety margin = 1.65 × Daily standard deviation
+                × sqrt(Forecast horizon)
+
+Suggested purchase = max(
+    0,
+    Expected demand
+    + Safety margin
+    + Minimum stock
+    - Current stock
+)
 ```
+
+The safety margin is a statistical heuristic, not a guaranteed service level.
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python | Core implementation |
+| FastAPI | REST API |
+| scikit-learn | Machine learning |
+| Pandas | Data preprocessing |
+| NumPy | Numerical calculations |
+| Pydantic | Request validation |
+| Requests | ERP communication |
+| Pytest | Automated testing |
+| Docker | Containerization |
 
 ## Local Installation
 
-Clone the repository and navigate to its directory.
+```bash
+git clone https://github.com/leman2307/inventory-intelligence.git
+cd inventory-intelligence
 
-Create a virtual environment:
+python -m venv venv
+```
+
+Activate the virtual environment on Windows:
 
 ```powershell
-python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
 Install dependencies:
 
-```powershell
-python -m pip install -r requirements.txt
+```bash
+pip install -r requirements.txt
 ```
 
-Create the environment configuration:
+Create a `.env` file:
 
-```powershell
-Copy-Item .env.example .env
+```env
+ERP_BASE_URL=http://localhost:8080
 ```
 
-Configure ERP credentials and generate a secure API key:
+Start the API:
 
-```powershell
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+```bash
+uvicorn main:app --reload --port 8000
 ```
 
-Store the generated key in INTELLIGENCE_API_KEY
-inside the .env file.
+The Java ERP backend must be running separately.
 
-Start the application:
+## Docker
 
-```powershell
-uvicorn main:app --host 127.0.0.1 --port 8000
+Build the image:
+
+```bash
+docker build -t inventory-intelligence:3.0 .
 ```
 
-Swagger UI:
+Run the container using Docker Desktop:
 
-http://localhost:8000/docs
-
-## Docker Deployment
-
-Build the Docker image:
-
-```powershell
-docker build -t inventory-intelligence:2.0 .
+```bash
+docker run --rm --name inventory-intelligence -p 127.0.0.1:8000:8000 -e ERP_BASE_URL=http://host.docker.internal:8080 inventory-intelligence:3.0
 ```
 
-Run the container on Docker Desktop:
+## API Documentation
 
-```powershell
-docker run --rm --name inventory-intelligence -p 127.0.0.1:8000:8000 --env-file .env -e ERP_BASE_URL=http://host.docker.internal:8080 inventory-intelligence:2.0
-```
-
-The Java ERP must be running for live integration.
-
-## API Endpoints
+Swagger UI: http://localhost:8000/docs
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | / | API information |
-| GET | /health | Service health check |
-| POST | /insights | Rule-based inventory analytics |
-| POST | /intelligence/demo | Synthetic ML intelligence |
-| GET | /intelligence/live | Live ERP inventory insights |
+| GET | / | API version |
+| GET | /health | Service health |
+| POST | /insights | Rule-based inventory analysis |
+| POST | /intelligence/demo | Synthetic ML demonstration |
+| GET | /businesses/{businessId}/items/{inventoryId}/intelligence | Authenticated ERP intelligence |
 
-### Demo Request
-
-POST /intelligence/demo
-
-```json
-{
-  "current_stock": 28000,
-  "minimum_threshold": 5000,
-  "forecast_days": 7
-}
-```
-
-The response contains:
-
-- Rule-based inventory insights
-- Daily demand forecasts
-- Total predicted demand
-- Stock depletion estimates
-- Inventory risk classification
-- Purchase recommendations
-- Daily stock projections
-
-### Live Request
-
-GET /intelligence/live?business_id=2&inventory_id=2
-
-Required header:
-
-X-API-Key: YOUR_INTELLIGENCE_API_KEY
-
-Business and inventory IDs must correspond to
-resources accessible by the configured ERP account.
+The live intelligence endpoint requires a valid ERP-issued JWT.
 
 ## Testing
 
-Run the automated test suite:
-
-```powershell
-python -m pytest -v
+```bash
+python -m pytest -q
 ```
 
-Generate a coverage report:
+Development validation:
 
-```powershell
-python -m pytest --cov=rules --cov=schemas --cov=preprocessing --cov=predict --cov=ml_inventory --cov=intelligence --cov=main --cov=erp_client --cov-report=term-missing --cov-report=html
-```
-
-Previously measured coverage: 86% across the selected
-application modules.
-
-Tests cover:
-
-- Rule-based calculations
-- Input validation
-- Data preprocessing
-- Forecast generation
-- Inventory recommendations
-- API authentication
-- ERP communication
-- Exception handling
-- Hybrid intelligence integration
-
-## Reproduce the ML Pipeline
-
-```powershell
-python generate_data.py
-python eda.py
-python features.py
-python forecasting.py
-python evaluate.py
-python finalize_model.py
-python predict.py
-```
-
-## Security
-
-- Credentials are stored in environment variables.
-- Sensitive files are excluded from Git and Docker builds.
-- Live intelligence endpoints require API key authentication.
-- ERP communication uses authenticated REST requests.
-- Protected requests must use a trusted server-side proxy.
+- 122 automated tests passed.
+- Dockerized service successfully communicated with the ERP backend.
+- Authenticated intelligence requests returned HTTP 200.
 
 ## Current Limitations
 
-- Machine learning models use synthetic milk consumption.
-- Live predictive recommendations are disabled until
-  verified historical ERP data is available.
-- Model selection reused the evaluation period.
-- Independent real-world validation is required.
-- Purchase recommendations do not include supplier
-  lead times or incoming orders.
-- Seven-day forecasts have been backtested; longer
-  forecast horizons have not been validated.
-- The service uses a configured ERP account and is
-  not yet a production multi-tenant solution.
-
-## Future Improvements
-
-- Training with real restaurant consumption data
-- Multi-product demand forecasting
-- Per-user ERP authentication
-- Business-level authorization
-- Automated model retraining
-- Forecast uncertainty estimation
-- Supplier lead-time optimization
-- Frontend intelligence dashboard
-- LLM-powered inventory assistant
+- Real-world forecasting performance requires validation using actual restaurant sales.
+- The model cache is process-local and non-persistent.
+- Stockout days are excluded rather than reconstructed.
+- Forecasting starts from the current business-local date and may conservatively include demand already consumed today.
+- The service is designed as a university project MVP rather than a production deployment.
 
 ## Related Project
 
-Java Restaurant ERP:
+Java Spring Boot ERP:
 
 https://github.com/fidan-ali/smart-inventory-management-system
 
 ## Author
 
-Laman Alizada
+Laman Alizade
 
-AI Engineering | Machine Learning | Python Development
+AI/ML development, forecasting, inventory intelligence, API integration, and testing.

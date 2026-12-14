@@ -113,19 +113,10 @@ def test_unauthorized_live_request(monkeypatch):
     assert response.status_code == 401
 
 
-def test_invalid_api_key(monkeypatch):
-
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY",
-        "test-key"
-    )
+def test_invalid_api_key():
 
     response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": 2,
-            "inventory_id": 2
-        },
+        "/businesses/2/items/2/intelligence",
         headers={
             "X-API-Key": "wrong-key"
         }
@@ -133,13 +124,7 @@ def test_invalid_api_key(monkeypatch):
 
     assert response.status_code == 401
 
-
-def test_missing_api_configuration(monkeypatch):
-
-    monkeypatch.delenv(
-        "INTELLIGENCE_API_KEY",
-        raising=False
-    )
+def test_legacy_endpoint_removed():
 
     response = client.get(
         "/intelligence/live",
@@ -149,72 +134,105 @@ def test_missing_api_configuration(monkeypatch):
         }
     )
 
-    assert response.status_code == 503
+    assert response.status_code == 404
+
+
+import requests
+
+from unittest.mock import Mock
+
+
+LIVE_URL = "/businesses/2/items/2/intelligence"
+
+AUTH_HEADERS = {
+    "Authorization": "Bearer test-token"
+}
+
+
+def test_unauthorized_live_request():
+
+    response = client.get(LIVE_URL)
+
+    assert response.status_code == 401
+
+
+def test_invalid_auth_scheme():
+
+    response = client.get(
+        LIVE_URL,
+        headers={
+            "Authorization": "Basic invalid"
+        }
+    )
+
+    assert response.status_code == 401
+
+
+def test_old_api_key_rejected():
+
+    response = client.get(
+        LIVE_URL,
+        headers={"X-API-Key": "test-key"}
+    )
+
+    assert response.status_code == 401
 
 
 def test_authorized_live_request(monkeypatch):
 
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY",
-        "test-key"
-    )
+    payload = {
+        "method": "none",
+        "history_days": 0,
+        "unit": "ml",
+        "daily_forecast": [],
+        "days_left": None,
+        "unusual_use": None,
+        "suggested_purchase": None
+    }
 
-    def mock_live_intelligence(
-        business_id,
-        inventory_id
-    ):
-
-        return {
-            "mode": "live",
-            "data_source": "erp",
-            "business_id": business_id,
-            "inventory_id": inventory_id,
-            "ml_forecast": None,
-            "ml_inventory_insights": None
-        }
+    mock = Mock(return_value=payload)
 
     monkeypatch.setattr(
-        "main.generate_live_intelligence",
-        mock_live_intelligence
+        "main.generate_item_intelligence",
+        mock
     )
 
     response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": 2,
-            "inventory_id": 2
-        },
-        headers={
-            "X-API-Key": "test-key"
-        }
+        LIVE_URL,
+        headers=AUTH_HEADERS
     )
 
     assert response.status_code == 200
+    assert response.json() == payload
 
-    assert response.json()["mode"] == "live"
-
-
-def test_invalid_business_id(monkeypatch):
-
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY",
-        "test-key"
+    mock.assert_called_once_with(
+        token="test-token",
+        business_id=2,
+        inventory_id=2,
+        target_days=7,
+        lead_days=1
     )
 
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/businesses/-1/items/2/intelligence",
+        "/businesses/2/items/0/intelligence",
+        LIVE_URL + "?target_days=0",
+        LIVE_URL + "?target_days=91",
+        LIVE_URL + "?lead_days=-1",
+        LIVE_URL + "?lead_days=31"
+    ]
+)
+def test_invalid_parameters(url):
+
     response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": -1,
-            "inventory_id": 2
-        },
-        headers={
-            "X-API-Key": "test-key"
-        }
+        url,
+        headers=AUTH_HEADERS
     )
 
     assert response.status_code == 422
-
-import requests
 
 
 def test_root_endpoint():
@@ -222,8 +240,7 @@ def test_root_endpoint():
     response = client.get("/")
 
     assert response.status_code == 200
-
-    assert response.json()["version"] == "2.0.0"
+    assert response.json()["version"] == "3.0.0"
 
 
 def test_demo_internal_error(
@@ -258,25 +275,16 @@ def test_live_service_errors(
     monkeypatch, error, expected_status
 ):
 
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY", "test-key"
-    )
-
-    def raise_error(*args, **kwargs):
-        raise error
+    mock = Mock(side_effect=error)
 
     monkeypatch.setattr(
-        "main.generate_live_intelligence",
-        raise_error
+        "main.generate_item_intelligence",
+        mock
     )
 
     response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": 2,
-            "inventory_id": 2
-        },
-        headers={"X-API-Key": "test-key"}
+        LIVE_URL,
+        headers=AUTH_HEADERS
     )
 
     assert response.status_code == expected_status
@@ -285,9 +293,9 @@ def test_live_service_errors(
 @pytest.mark.parametrize(
     "erp_status, expected_status",
     [
+        (401, 401),
         (403, 403),
         (404, 404),
-        (401, 502),
         (500, 502)
     ]
 )
@@ -295,31 +303,23 @@ def test_erp_http_errors(
     monkeypatch, erp_status, expected_status
 ):
 
-    monkeypatch.setenv(
-        "INTELLIGENCE_API_KEY", "test-key"
+    erp_response = requests.Response()
+    erp_response.status_code = erp_status
+
+    mock = Mock(
+        side_effect=requests.HTTPError(
+            response=erp_response
+        )
     )
 
-    def raise_error(*args, **kwargs):
-
-        response = requests.Response()
-        response.status_code = erp_status
-
-        raise requests.HTTPError(
-            response=response
-        )
-
     monkeypatch.setattr(
-        "main.generate_live_intelligence",
-        raise_error
+        "main.generate_item_intelligence",
+        mock
     )
 
     response = client.get(
-        "/intelligence/live",
-        params={
-            "business_id": 2,
-            "inventory_id": 2
-        },
-        headers={"X-API-Key": "test-key"}
+        LIVE_URL,
+        headers=AUTH_HEADERS
     )
 
     assert response.status_code == expected_status

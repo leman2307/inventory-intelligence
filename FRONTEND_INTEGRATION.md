@@ -1,142 +1,206 @@
+# Frontend Integration Guide — V3
 
-# Frontend Integration Guide
+## 1. Base URL
 
-## 1. Overview
+Local development:
 
-Inventory Intelligence is an independent Python FastAPI
-microservice that extends the restaurant ERP with:
-
-- Stock depletion prediction
-- Low-stock alerts
-- Consumption anomaly detection
-- Purchase recommendations
-- Machine learning demand forecasting
-- Daily stock projections
-
-The service communicates with the existing Java ERP
-through REST APIs.
-
-No Java source code or database changes are required.
-
-## 2. Service URLs
-
-Java ERP:
-http://localhost:8080
-
-Inventory Intelligence:
+```text
 http://localhost:8000
+```
 
-Swagger documentation:
-http://localhost:8000/docs
+Android emulator:
 
-## 3. Available Endpoints
+```text
+http://10.0.2.2:8000
+```
 
-| Method | Endpoint | Purpose |
+Physical devices require the host computer's LAN address and an appropriately exposed API port on a trusted development network.
+
+The default Docker configuration binds the API to localhost only. LAN access requires additional configuration.
+
+## 2. Authentication
+
+Use the same JWT access token received from the Java ERP login endpoint.
+
+```http
+Authorization: Bearer <accessToken>
+```
+
+No separate AI service login or API key is required.
+
+The Python service forwards the JWT to the Java ERP backend for authorization.
+
+## 3. Intelligence Endpoint
+
+```http
+GET /businesses/{businessId}/items/{inventoryId}/intelligence
+```
+
+### Path Parameters
+
+| Parameter | Type | Description |
 |---|---|---|
-| GET | /health | Service health check |
-| POST | /insights | Rule-based intelligence |
-| POST | /intelligence/demo | Synthetic ML demonstration |
-| GET | /intelligence/live | Real ERP inventory insights |
+| businessId | integer | ERP business ID |
+| inventoryId | integer | ERP inventory ID |
 
-## 4. Demo Intelligence
+Use the inventory ID, not the product ID.
 
-Endpoint:
+### Query Parameters
 
-POST /intelligence/demo
+| Parameter | Default | Range |
+|---|---:|---|
+| target_days | 7 | 1–90 |
+| lead_days | 1 | 0–30 |
 
-Request body:
+Example:
+
+```http
+GET /businesses/3/items/3/intelligence?target_days=7&lead_days=1
+```
+
+## 4. Example Response
+
+The following is an illustrative response:
 
 ```json
 {
-  "current_stock": 28000,
-  "minimum_threshold": 5000,
-  "forecast_days": 7
+  "method": "average",
+  "history_days": 10,
+  "unit": "ml",
+  "daily_forecast": [
+    {"date": "2026-12-14", "quantity": 1000},
+    {"date": "2026-12-15", "quantity": 1000},
+    {"date": "2026-12-16", "quantity": 1000}
+  ],
+  "days_left": 2.2,
+  "unusual_use": {
+    "is_unusual": false,
+    "percent": 0.0
+  },
+  "suggested_purchase": 5800
 }
 ```
 
-Response sections:
+This example assumes target_days=2 and lead_days=1.
 
-- rule_based_insights
-- ml_forecast
-- ml_inventory_insights
+## 5. Response Fields
 
-The frontend can display:
+| Field | Type | Description |
+|---|---|---|
+| method | string | Forecasting method |
+| history_days | integer | Number of valid historical days |
+| unit | string | ERP measurement unit |
+| daily_forecast | array | Predicted daily consumption |
+| days_left | number or null | Estimated days until stock depletion |
+| unusual_use | object or null | Statistical consumption anomaly |
+| suggested_purchase | number or null | Recommended purchase quantity |
 
-- Current inventory quantity
-- Average daily consumption
-- Estimated depletion date
+Forecasting methods:
+
+| Code | English | Azerbaijani |
+|---|---|---|
+| none | Insufficient data | Kifayət qədər məlumat yoxdur |
+| average | Historical average | Tarixi orta göstərici |
+| weekday | Weekday forecast | Həftənin günlərinə əsaslanan proqnoz |
+| model | Machine learning forecast | Maşın öyrənməsi proqnozu |
+
+## 6. Null Handling
+
+When insufficient history is available:
+
+- method is none.
+- daily_forecast is empty.
+- suggested_purchase is null.
+- unusual_use is null.
+
+days_left may be null when depletion cannot be estimated within the forecast horizon.
+
+If current stock is zero, days_left is zero.
+
+unusual_use.percent may be null when the historical reference mean is zero.
+
+Do not display null values as zero.
+
+## 7. React Native Integration
+
+```javascript
+const AI_BASE_URL = "http://10.0.2.2:8000";
+
+export async function getInventoryIntelligence(
+  businessId,
+  inventoryId,
+  accessToken,
+  targetDays = 7,
+  leadDays = 1
+) {
+  const url =
+    `${AI_BASE_URL}/businesses/${businessId}` +
+    `/items/${inventoryId}/intelligence` +
+    `?target_days=${targetDays}` +
+    `&lead_days=${leadDays}`;
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: "application/json",
+    },
+  });
+
+  if (!response.ok) {
+    const error = new Error(
+      `Intelligence API error: ${response.status}`
+    );
+
+    error.status = response.status;
+    throw error;
+  }
+
+  return await response.json();
+}
+```
+
+Use the existing authentication state or secure token storage. Never hardcode JWT tokens.
+
+## 8. Error Handling
+
+| HTTP status | Meaning | Frontend action |
+|---|---|---|
+| 401 | Missing or invalid JWT | Reauthenticate using the existing login flow |
+| 403 | Access forbidden | Display permission error |
+| 404 | Resource not found | Display unavailable inventory |
+| 422 | Invalid parameters | Validate request values |
+| 500 | Intelligence generation failed | Display generic error |
+| 502 | ERP request failed | Allow retry |
+| 503 | ERP unavailable | Display service unavailable |
+| 504 | ERP timeout | Allow retry |
+
+## 9. UI Recommendations
+
+Display:
+
+- Forecasting method
+- Historical data availability
+- Daily demand forecast chart
+- Estimated stock depletion
+- Unusual consumption indicator
 - Recommended purchase quantity
-- Seven-day demand forecast
-- Daily stock projection
-- Inventory risk level
+- Measurement unit
 
-All demo results must be labelled as synthetic.
+Show a loading indicator while intelligence is being generated. The first request for an item may take longer because model training is performed dynamically.
 
-## 5. Live Intelligence
+## 10. Localization
 
-Endpoint:
+The intelligence endpoint returns machine-readable values rather than English descriptions.
 
-GET /intelligence/live?business_id=2&inventory_id=2
+The frontend is responsible for translating labels, statuses, and messages into English and Azerbaijani.
 
-Required header:
+Forecast dates represent the business-local calendar. Avoid converting date-only strings into UTC timestamps for display.
 
-X-API-Key: YOUR_INTELLIGENCE_API_KEY
+## 11. Development Notes
 
-The service retrieves actual inventory and consumption
-information from the Java ERP.
+The AI service is an independent Python application.
 
-The business and inventory IDs must correspond to
-resources accessible by the configured ERP account.
+The Java ERP remains the source of truth for authentication, authorization, inventory, and historical consumption.
 
-Live predictive recommendations are currently disabled
-until verified historical data is available.
-
-## 6. Suggested Status Colors
-
-| Status | Color |
-|---|---|
-| HEALTHY | Green |
-| WARNING | Orange |
-| CRITICAL | Red |
-| OUT_OF_STOCK | Dark red |
-| UNKNOWN | Gray |
-
-## 7. Error Handling
-
-| Status code | Meaning |
-|---|---|
-| 200 | Successful request |
-| 401 | Invalid or missing API key |
-| 403 | ERP access denied |
-| 404 | Resource not found |
-| 422 | Invalid request data |
-| 500 | Internal intelligence error |
-| 502 | ERP request failed |
-| 503 | Service unavailable |
-| 504 | ERP request timed out |
-
-## 8. Security
-
-Never expose the intelligence API key or ERP credentials
-in frontend JavaScript.
-
-Protected live requests must pass through a trusted
-server-side proxy.
-
-The current implementation uses a configured ERP
-service account and is intended for local demonstration.
-
-Production deployment requires per-user authentication,
-business-level authorization and secure secret management.
-
-Browser requests from a different origin require
-a same-origin proxy or an explicitly configured CORS policy.
-
-## 9. Current Limitations
-
-- ML models are trained on synthetic milk consumption.
-- Live ML forecasting is not enabled.
-- Real historical data is required for production validation.
-- Purchase recommendations do not consider supplier lead times.
-- Forecasts do not account for incoming purchase orders.
-- Forecast accuracy is not guaranteed on real restaurant data.
+Development sample sales must not be treated as real restaurant sales.

@@ -8,59 +8,78 @@ load_dotenv()
 
 class ERPClient:
 
-    def __init__(self):
+    def __init__(self, token: str):
+
+        if not token or not token.strip():
+            raise ValueError("JWT token is required")
+
         self.base_url = os.getenv(
             "ERP_BASE_URL",
             "http://localhost:8080"
         ).rstrip("/")
 
-        self.email = os.getenv("ERP_EMAIL")
-        self.password = os.getenv("ERP_PASSWORD")
         self.session = requests.Session()
 
-    def login(self):
-        if not self.email or not self.password:
-            raise ValueError("ERP credentials are missing")
-
-        response = self.session.post(
-            f"{self.base_url}/api/v1/auth/login",
-            json={
-                "email": self.email,
-                "password": self.password
-            },
-            timeout=10
-        )
-
-        response.raise_for_status()
-        data = response.json()
-
         self.session.headers.update({
-            "Authorization": f"Bearer {data['accessToken']}"
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json"
         })
 
-        return data["user"]
+    def close(self):
+        self.session.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
     def _get(self, endpoint, params=None):
+
         response = self.session.get(
             f"{self.base_url}{endpoint}",
             params=params,
-            timeout=10
+            timeout=10,
+            allow_redirects=False
         )
 
         response.raise_for_status()
+
+        if response.status_code != 200:
+            raise requests.HTTPError(
+                "Unexpected ERP response",
+                response=response
+            )
 
         return response.json()
 
     def get_businesses(self):
         return self._get("/api/v1/businesses")
 
-    def list_inventory(self, business_id, page=0, size=20):
+    def get_business(self, business_id):
         return self._get(
-            f"/api/v1/businesses/{business_id}/inventory",
-            params={"page": page, "size": size}
+            f"/api/v1/businesses/{business_id}"
         )
 
-    def get_inventory(self, business_id, inventory_id):
+    def list_inventory(
+        self,
+        business_id,
+        page=0,
+        size=20
+    ):
+        return self._get(
+            f"/api/v1/businesses/{business_id}/inventory",
+            params={
+                "page": page,
+                "size": size
+            }
+        )
+
+    def get_inventory(
+        self,
+        business_id,
+        inventory_id
+    ):
         return self._get(
             f"/api/v1/businesses/{business_id}"
             f"/inventory/{inventory_id}"

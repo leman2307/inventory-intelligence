@@ -1,19 +1,19 @@
 
-import os
-import secrets
 import logging
 import requests
-
-from dotenv import load_dotenv
 
 from fastapi import (
     FastAPI,
     HTTPException,
     Depends,
-    Query
+    Query,
+    Path
 )
 
-from fastapi.security import APIKeyHeader
+from fastapi.security import (
+    HTTPBearer,
+    HTTPAuthorizationCredentials
+)
 
 from schemas import (
     InsightRequest,
@@ -24,11 +24,9 @@ from rules import generate_insights
 
 from intelligence import (
     generate_demo_intelligence,
-    generate_live_intelligence
+    generate_item_intelligence
 )
 
-
-load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -36,42 +34,38 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title="Inventory Intelligence API",
     description=(
-        "Rule-based inventory intelligence "
-        "and ML demand forecasting "
-        "for restaurant ERP systems"
+        "Adaptive demand forecasting and "
+        "inventory intelligence for restaurant ERP"
     ),
-    version="2.0.0"
+    version="3.0.0"
 )
 
 
-api_key_header = APIKeyHeader(
-    name="X-API-Key",
+bearer_scheme = HTTPBearer(
     auto_error=False
 )
 
 
-def verify_api_key(
-    api_key: str | None = Depends(api_key_header)
+def get_user_token(
+    credentials: HTTPAuthorizationCredentials | None
+    = Depends(bearer_scheme)
 ):
 
-    expected_key = os.getenv(
-        "INTELLIGENCE_API_KEY"
-    )
-
-    if not expected_key:
-        raise HTTPException(
-            status_code=503,
-            detail="Live intelligence is not configured"
-        )
-
-    if not api_key or not secrets.compare_digest(
-        api_key,
-        expected_key
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
     ):
+
         raise HTTPException(
             status_code=401,
-            detail="Invalid API key"
+            detail="UNAUTHORIZED",
+            headers={
+                "WWW-Authenticate": "Bearer"
+            }
         )
+
+    return credentials.credentials
 
 
 @app.get("/")
@@ -79,7 +73,7 @@ def root():
 
     return {
         "message": "Inventory Intelligence API",
-        "version": "2.0.0"
+        "version": "3.0.0"
     }
 
 
@@ -93,7 +87,9 @@ def health_check():
 
 
 @app.post("/insights")
-def create_insights(request: InsightRequest):
+def create_insights(
+    request: InsightRequest
+):
 
     return generate_insights(
         **request.model_dump()
@@ -119,38 +115,52 @@ def demo_intelligence(
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate demo intelligence"
+            detail="DEMO_GENERATION_FAILED"
         )
 
 
 @app.get(
-    "/intelligence/live",
-    dependencies=[Depends(verify_api_key)]
+    "/businesses/{businessId}/items/"
+    "{inventoryId}/intelligence"
 )
-def live_intelligence(
-    business_id: int = Query(gt=0),
-    inventory_id: int = Query(gt=0)
+def item_intelligence(
+    businessId: int = Path(gt=0),
+    inventoryId: int = Path(gt=0),
+    target_days: int = Query(
+        default=7,
+        ge=1,
+        le=90
+    ),
+    lead_days: int = Query(
+        default=1,
+        ge=0,
+        le=30
+    ),
+    token: str = Depends(get_user_token)
 ):
 
     try:
 
-        return generate_live_intelligence(
-            business_id,
-            inventory_id
+        return generate_item_intelligence(
+            token=token,
+            business_id=businessId,
+            inventory_id=inventoryId,
+            target_days=target_days,
+            lead_days=lead_days
         )
 
     except requests.Timeout:
 
         raise HTTPException(
             status_code=504,
-            detail="ERP service timed out"
+            detail="ERP_TIMEOUT"
         )
 
     except requests.ConnectionError:
 
         raise HTTPException(
             status_code=503,
-            detail="ERP service is unavailable"
+            detail="ERP_UNAVAILABLE"
         )
 
     except requests.HTTPError as error:
@@ -161,25 +171,42 @@ def live_intelligence(
             else 502
         )
 
-        if status in [403, 404]:
+        if status == 401:
 
             raise HTTPException(
-                status_code=status,
-                detail="ERP resource unavailable or access denied"
+                status_code=401,
+                detail="UNAUTHORIZED",
+                headers={
+                    "WWW-Authenticate": "Bearer"
+                }
+            )
+
+        if status == 403:
+
+            raise HTTPException(
+                status_code=403,
+                detail="FORBIDDEN"
+            )
+
+        if status == 404:
+
+            raise HTTPException(
+                status_code=404,
+                detail="NOT_FOUND"
             )
 
         raise HTTPException(
             status_code=502,
-            detail="ERP request failed"
+            detail="ERP_REQUEST_FAILED"
         )
 
     except Exception:
 
         logger.exception(
-            "Live intelligence generation failed"
+            "Item intelligence generation failed"
         )
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate live intelligence"
+            detail="INTELLIGENCE_GENERATION_FAILED"
         )
