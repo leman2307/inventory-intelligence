@@ -253,3 +253,7 @@ https://github.com/fidan-ali/smart-inventory-management-system
 Laman Alizade
 
 AI/ML development, forecasting, inventory intelligence, API integration, and testing.
+## License
+
+This project is licensed under the MIT License.
+See the [LICENSE](LICENSE) file for details.
