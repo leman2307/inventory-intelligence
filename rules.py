@@ -221,3 +221,126 @@ if __name__ == "__main__":
 
     print("\n--- Unified Intelligence Report ---")
     print(json.dumps(insights, indent=4))
+
+
+import math
+
+
+def detect_unusual_use(history, sigma_multiplier=2.0):
+
+    if len(history) < 8:
+        return None
+
+    history = history.sort_values("date")
+
+    # Latest completed valid day
+    observed = float(
+        history["consumption"].iloc[-1]
+    )
+
+    # Earlier days form the reference history
+    reference = history["consumption"].iloc[:-1]
+
+    mean = float(reference.mean())
+
+    std = float(reference.std(ddof=1))
+
+    threshold = mean + sigma_multiplier * std
+
+    percent = (
+        ((observed - mean) / mean) * 100
+        if mean > 0
+        else None
+    )
+
+    return {
+        "is_unusual": bool(observed > threshold),
+        "percent": (
+            round(percent, 2)
+            if percent is not None
+            else None
+        )
+    }
+
+
+def calculate_days_left(
+    current_stock,
+    daily_forecast
+):
+
+    if current_stock <= 0:
+        return 0.0
+
+    if not daily_forecast:
+        return None
+
+    remaining = float(current_stock)
+
+    for day_index, forecast in enumerate(
+        daily_forecast
+    ):
+
+        demand = float(forecast["quantity"])
+
+        if demand <= 0:
+            continue
+
+        if remaining <= demand:
+
+            days_left = (
+                day_index + remaining / demand
+            )
+
+            return round(days_left, 2)
+
+        remaining -= demand
+
+    # Stock does not run out within
+    # the available forecast horizon.
+    return None
+
+
+def calculate_suggested_purchase(
+    current_stock,
+    minimum_stock,
+    history,
+    daily_forecast,
+    target_days=7,
+    lead_days=1
+):
+
+    if len(history) < 7:
+        return None
+
+    horizon = target_days + lead_days
+
+    if horizon < 1:
+        raise ValueError("Invalid forecast horizon")
+
+    if len(daily_forecast) < horizon:
+        raise ValueError("Insufficient forecast horizon")
+
+    expected_demand = sum(
+        float(day["quantity"])
+        for day in daily_forecast[:horizon]
+    )
+
+    daily_std = float(
+        history["consumption"].std(ddof=1)
+    )
+
+    safety_margin = (
+        1.65
+        * daily_std
+        * math.sqrt(horizon)
+    )
+
+    suggested_purchase = max(
+        0.0,
+        expected_demand
+        + safety_margin
+        + minimum_stock
+        - current_stock
+    )
+
+    return round(suggested_purchase, 2)
